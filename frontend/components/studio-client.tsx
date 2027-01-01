@@ -5,6 +5,7 @@ import { ChevronDown, Dice5, LoaderCircle, X } from "lucide-react";
 import {
   MODEL_FAMILIES,
   backendFor,
+  resolveFamilies,
   type ModelFamily,
 } from "@/lib/backends";
 import { MODERATION_REJECT_MESSAGE, validatePrompt } from "@/lib/prompt-moderator";
@@ -72,16 +73,14 @@ export function StudioClient() {
   const [seed, setSeed] = useState(42);
   const [steps, setSteps] = useState(4);
   const [resolutionId, setResolutionId] = useState<string>(DEFAULT_RESOLUTION_ID);
-  const [selectedFamily, setSelectedFamily] = useState<ModelFamily>(defaultFamily);
-  // Sync the picker to the server-resolved default as soon as /api/backends lands.
-  // After the first user pick, we only re-snap when the prior selection is no
-  // longer in the supported list — otherwise the user's explicit choice persists.
-  useEffect(() => {
-    if (!supportedFamilies.length) return;
-    if (!supportedFamilies.includes(selectedFamily)) {
-      setSelectedFamily(defaultFamily);
-    }
-  }, [supportedFamilies, defaultFamily, selectedFamily]);
+  // Null until the user picks, so the picker follows the server-resolved default
+  // as soon as /api/backends lands. An explicit choice persists while supported.
+  const [pickedFamily, setPickedFamily] = useState<ModelFamily | null>(null);
+  const [selectedFamily] = resolveFamilies(
+    pickedFamily ? [pickedFamily] : [],
+    supportedFamilies,
+    defaultFamily,
+  );
   const familyOptions = useMemo(
     () => MODEL_FAMILIES.filter((f) => supportedFamilies.includes(f.value)),
     [supportedFamilies],
@@ -360,7 +359,7 @@ export function StudioClient() {
                     <select
                       className="h-9 appearance-none rounded-lg border border-border-strong bg-surface-strong pl-3 pr-8 text-xs text-muted outline-none transition focus:border-accent focus:text-foreground disabled:opacity-60"
                       value={selectedFamily}
-                      onChange={(e) => setSelectedFamily(e.target.value as ModelFamily)}
+                      onChange={(e) => setPickedFamily(e.target.value as ModelFamily)}
                       disabled={isLoading || familyOptions.length === 0}
                       aria-label="Model family"
                     >
