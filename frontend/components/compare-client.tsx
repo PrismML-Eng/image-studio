@@ -6,6 +6,7 @@ import {
   BACKENDS,
   MODEL_FAMILIES,
   backendFor,
+  resolveFamilies,
   type ModelFamily,
 } from "@/lib/backends";
 import { MODERATION_REJECT_MESSAGE, validatePrompt } from "@/lib/prompt-moderator";
@@ -150,21 +151,17 @@ export function CompareClient() {
   // The relay reports one kind per process; compare picks across families
   // within that kind. Switching kinds requires restarting the relay.
   const { kind, supportedFamilies, defaultFamily } = useBackends();
-  const [selectedFamilies, setSelectedFamilies] = useState<ModelFamily[]>([defaultFamily]);
+  // Empty until the user picks, so the selection follows the server-resolved
+  // default as soon as /api/backends lands.
+  const [pickedFamilies, setPickedFamilies] = useState<ModelFamily[]>([]);
+  const selectedFamilies = useMemo(
+    () => resolveFamilies(pickedFamilies, supportedFamilies, defaultFamily),
+    [pickedFamilies, supportedFamilies, defaultFamily],
+  );
   const familyOptions = useMemo(
     () => MODEL_FAMILIES.filter((f) => supportedFamilies.includes(f.value)),
     [supportedFamilies],
   );
-  // Sync to the server-resolved family list after /api/backends lands and
-  // whenever the user's choices drift outside the supported set.
-  useEffect(() => {
-    if (!supportedFamilies.length) return;
-    setSelectedFamilies((prev) => {
-      const filtered = prev.filter((f) => supportedFamilies.includes(f));
-      if (filtered.length === 0) return [defaultFamily];
-      return filtered;
-    });
-  }, [supportedFamilies, defaultFamily]);
   const effectiveSelectedBackends = useMemo(() => {
     // Preserve canonical family order for deterministic slot layout.
     return MODEL_FAMILIES
@@ -201,9 +198,10 @@ export function CompareClient() {
   }, []);
 
   const toggleFamily = useCallback((value: ModelFamily) => {
-    setSelectedFamilies((prev) => {
+    setPickedFamilies((picked) => {
+      const prev = resolveFamilies(picked, supportedFamilies, defaultFamily);
       if (prev.includes(value)) {
-        if (prev.length === 1) return prev;
+        if (prev.length === 1) return picked;
         return prev.filter((v) => v !== value);
       }
       // Preserve canonical order from MODEL_FAMILIES.
@@ -211,7 +209,7 @@ export function CompareClient() {
         .filter((f) => prev.includes(f.value) || f.value === value)
         .map((f) => f.value);
     });
-  }, []);
+  }, [supportedFamilies, defaultFamily]);
 
   const handleRun = useCallback(async () => {
     if (isRunning || prompt.trim().length === 0) return;

@@ -61,6 +61,18 @@ export function backendFor(
   return BACKENDS.find((b) => b.kind === kind && b.modelFamily === modelFamily);
 }
 
+// The user's picks that the server supports, or the server default when there
+// are none. Callers keep only the picks in state, so a default that arrives late
+// (once /api/backends lands) still applies.
+export function resolveFamilies(
+  picked: ModelFamily[],
+  supported: ModelFamily[],
+  defaultFamily: ModelFamily,
+): ModelFamily[] {
+  const kept = picked.filter((f) => supported.includes(f));
+  return kept.length > 0 ? kept : [defaultFamily];
+}
+
 export function migrateBackendId(value: string): string {
   if (BACKENDS.some((b) => b.value === value)) return value;
   return DEFAULT_BACKEND;
