@@ -402,27 +402,24 @@ class GpuPipeline:
 
     def ensure_backend(self, *, backend: GpuBackend, model_path: str | None = None) -> None:
         backend = _normalize_gpu_backend(backend)
-        if backend == self._backend and model_path is None:
+        path = self._transformer_paths[backend] if model_path is None else Path(model_path)
+        if self._transformer is not None and backend == self._backend and path == self.transformer_path:
             return
-        if model_path is not None:
-            self._transformer_paths[backend] = Path(model_path)
-        # Different backend → drop the resident transformer and reload on next prewarm/use.
-        if backend != self._backend:
-            self._backend = backend
-            self._transformer = None
-            self._scheduler = None
-            self._ready = False
-            if self._text_encoder is not None and self._vae is not None and self._tokenizer is not None:
-                t0 = time.perf_counter()
-                self._transformer = _load_transformer_for_backend(
-                    self._backend, self.transformer_path, device=self.device,
-                )
-                log.info(
-                    "swapped transformer to %s in %.2fs",
-                    self._backend, time.perf_counter() - t0,
-                )
-                self._scheduler = _load_scheduler(self.transformer_path)
-                self._ready = True
+
+        # Free the old weights first, but only publish a replacement after both loads succeed.
+        self._ready = False
+        self._transformer = None
+        self._scheduler = None
+        if self._text_encoder is not None and self._vae is not None and self._tokenizer is not None:
+            t0 = time.perf_counter()
+            transformer = _load_transformer_for_backend(backend, path, device=self.device)
+            self._scheduler = _load_scheduler(path)
+            self._transformer = transformer
+            self._ready = True
+            log.info("swapped transformer to %s in %.2fs", backend, time.perf_counter() - t0)
+
+        self._backend = backend
+        self._transformer_paths[backend] = path
 
     def prewarm(self) -> None:
         """Load all 5 artifacts; mark pipeline ready.

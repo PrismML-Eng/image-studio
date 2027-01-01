@@ -236,17 +236,22 @@ def _resolve_tiling_config(
     return TilingConfig() if max(height, width) >= _auto_tile_threshold() else None
 
 
+def _validate_local_backend(backend: Backend) -> None:
+    if backend in REMOTE_BACKENDS:
+        raise ValueError(
+            f"Backend {backend!r} is remote-only; build via RemoteGpuPipeline, "
+            "not FluxPipeline._build_model."
+        )
+    if backend not in LOCAL_BACKENDS:
+        raise ValueError(f"Unknown backend {backend!r}; expected one of {BACKENDS}.")
+
+
 def _build_model(
     *,
     backend: Backend,
     model_path: str | None,
     config: PipelineConfig,
 ) -> Flux2Klein:
-    if backend in REMOTE_BACKENDS:
-        raise ValueError(
-            f"Backend {backend!r} is remote-only; build via RemoteGpuPipeline, "
-            "not FluxPipeline._build_model."
-        )
     if backend == "bonsai-ternary-mlx":
         return Flux2Klein(
             model_path=model_path,
@@ -288,6 +293,7 @@ class FluxPipeline:
         self._model: Flux2Klein | None = None
         self.last_swap_seconds: float | None = None
         self.last_peak_memory_mb: float | None = None
+        _validate_local_backend(config.backend)
         self._load(backend=config.backend, model_path=_default_model_path_for(config.backend, config))
 
     @property
@@ -301,7 +307,7 @@ class FluxPipeline:
 
     def _load(self, *, backend: Backend, model_path: str | None) -> None:
         start = time.perf_counter()
-        self._model = _build_model(backend=backend, model_path=model_path, config=self.config)
+        model = _build_model(backend=backend, model_path=model_path, config=self.config)
         if self.config.te_4bit:
             # Replace the freshly loaded bf16 TE with the pre-quantized 4-bit Qwen3
             # from the local model dir (or fall back to mlx-community HF if not
@@ -310,11 +316,12 @@ class FluxPipeline:
             # Pass model_path explicitly so load_te_4bit's local-first probe sees
             # the bundled text_encoder-mlx-4bit/ subdir — without it, this call
             # always defaulted to the HF download path.
-            self._model._studio_te_4bit = True
-            overrides = self._model.model_config.text_encoder_overrides
-            self._model.text_encoder = load_te_4bit(overrides, model_path=model_path)
+            model._studio_te_4bit = True
+            overrides = model.model_config.text_encoder_overrides
+            model.text_encoder = load_te_4bit(overrides, model_path=model_path)
             gc.collect()
             mx.clear_cache()
+        self._model = model
         self._backend = backend
         self._model_path = model_path
         self.last_swap_seconds = time.perf_counter() - start
@@ -334,8 +341,9 @@ class FluxPipeline:
         )
 
     def ensure_backend(self, *, backend: Backend, model_path: str | None) -> None:
+        _validate_local_backend(backend)
         resolved = model_path if model_path is not None else _default_model_path_for(backend, self.config)
-        if backend == self._backend and resolved == self._model_path:
+        if self._model is not None and backend == self._backend and resolved == self._model_path:
             return
         log.info(
             "Hot-swapping backend %s(%s) -> %s(%s)",
