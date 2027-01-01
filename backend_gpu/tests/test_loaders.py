@@ -514,6 +514,40 @@ class GeneratePngTest(unittest.TestCase):
         pipe._ready = True
         return pipe
 
+    @patch("backend_gpu.pipeline_gpu._load_scheduler")
+    @patch("backend_gpu.pipeline_gpu._load_transformer_for_backend")
+    def test_retry_failed_swap(self, load, scheduler) -> None:
+        pipe = self._make_ready_pipeline()
+        target = "bonsai-ternary-gemlite"
+        load.side_effect = [ValueError(), "replacement"]
+        with self.assertRaises(ValueError):
+            pipe.ensure_backend(backend=target, model_path="/bad")
+        pipe.ensure_backend(backend=target)
+        self.assertTrue(pipe.ready)
+        self.assertNotEqual(pipe.transformer_path, Path("/bad"))
+        self.assertEqual(pipe._transformer, "replacement")
+
+    @patch("backend_gpu.pipeline_gpu._load_scheduler", side_effect=[ValueError(), None])
+    @patch("backend_gpu.pipeline_gpu._load_transformer_for_backend")
+    def test_restore_default_after_failed_scheduler(self, load, scheduler) -> None:
+        pipe = self._make_ready_pipeline()
+        original = pipe.transformer_path
+        with self.assertRaises(ValueError):
+            pipe.ensure_backend(backend=pipe.backend, model_path="/custom")
+        pipe.ensure_backend(backend=pipe.backend)
+        load.assert_called_with(pipe.backend, original, device=pipe.device)
+        self.assertTrue(pipe.ready)
+
+    @patch("backend_gpu.pipeline_gpu._load_scheduler")
+    @patch("backend_gpu.pipeline_gpu._load_transformer_for_backend")
+    def test_reload_only_when_path_changes(self, load, scheduler) -> None:
+        pipe = self._make_ready_pipeline()
+        pipe.ensure_backend(backend=pipe.backend, model_path="/custom")
+        pipe.ensure_backend(backend=pipe.backend, model_path="/custom")
+        pipe.ensure_backend(backend=pipe.backend)
+        load.assert_called_once_with(pipe.backend, Path("/custom"), device=pipe.device)
+        scheduler.assert_called_once_with(Path("/custom"))
+
     def _inject_fake_diffusion_klein(self, *, image_size: tuple[int, int] = (32, 32)):
         from PIL import Image
 

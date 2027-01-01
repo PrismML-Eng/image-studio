@@ -69,6 +69,35 @@ class EnsureBackendTest(unittest.TestCase):
             build.assert_called_once()
         self.assertEqual(pipeline.model_path, "/tmp/custom")
 
+    def test_remote_backend_keeps_local_model(self) -> None:
+        pipeline = _make_pipeline()
+        original = pipeline._model
+        with self.assertRaises(ValueError):
+            pipeline.ensure_backend(backend="bonsai-ternary-gemlite", model_path=None)
+        self.assertIs(pipeline._model, original)
+
+    def test_reload_after_failed_override(self) -> None:
+        pipeline = _make_pipeline()
+        with patch("backend.pipeline._build_model", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                pipeline.ensure_backend(backend=pipeline.backend, model_path="")
+        with patch("backend.pipeline._build_model", side_effect=_FakeModel) as build:
+            pipeline.ensure_backend(backend=pipeline.backend, model_path=None)
+            build.assert_called_once()
+        self.assertEqual(pipeline._model.model_path, "/tmp/baked")
+
+    def test_failed_encoder_does_not_publish_partial_model(self) -> None:
+        from dataclasses import replace
+
+        pipeline = _make_pipeline()
+        pipeline.config = replace(pipeline.config, te_4bit=True)
+        with patch("backend.pipeline._build_model"), patch(
+            "backend.pipeline.load_te_4bit", side_effect=RuntimeError
+        ):
+            with self.assertRaises(RuntimeError):
+                pipeline.ensure_backend(backend="bonsai-binary-mlx", model_path=None)
+        self.assertIsNone(pipeline._model)
+
     def test_unknown_backend_rejected(self) -> None:
         pipeline = _make_pipeline("bonsai-ternary-mlx")
         with self.assertRaises(ValueError):
